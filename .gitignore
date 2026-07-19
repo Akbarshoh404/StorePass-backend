@@ -2,4 +2,6 @@
 __pycache__/
 *.pyc
 storepass.db
+storepass.db.bak
+_baseline_scratch.db
 .env

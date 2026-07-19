@@ -1,8 +1,8 @@
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 import models
 from config import DEFAULT_CASHBACK_RATE
@@ -12,6 +12,10 @@ from serializers import review_out, transaction_out
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 _require_admin = require_role("admin")
+
+# Safety cap on list endpoints — an explicit ?limit= is honored up to this,
+# so a runaway client can't force one query to pull the entire table.
+MAX_PAGE_SIZE = 200
 
 
 @router.post("/shops")
@@ -104,43 +108,113 @@ def _shop_admin_out(db: Session, shop: models.Shop) -> dict:
 
 
 @router.get("/shops")
-def list_shops(_admin: models.User = Depends(_require_admin), db: Session = Depends(get_db)):
-    shops = db.query(models.Shop).order_by(models.Shop.created_at.desc()).all()
-    return [_shop_admin_out(db, shop) for shop in shops]
+def list_shops(
+    skip: int = 0,
+    limit: int = Query(100, le=MAX_PAGE_SIZE),
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    shops = db.query(models.Shop).order_by(models.Shop.created_at.desc()).offset(skip).limit(limit).all()
+    shop_ids = [s.id for s in shops]
+
+    # One grouped aggregate query per stat instead of 3 queries per shop.
+    txn_counts = dict(
+        db.query(models.Transaction.shop_id, func.count(models.Transaction.id))
+        .filter(models.Transaction.shop_id.in_(shop_ids))
+        .group_by(models.Transaction.shop_id)
+        .all()
+    )
+    cashback_sums = dict(
+        db.query(models.Transaction.shop_id, func.sum(models.Transaction.cashback_amount))
+        .filter(
+            models.Transaction.shop_id.in_(shop_ids),
+            models.Transaction.status == models.TransactionStatus.claimed,
+        )
+        .group_by(models.Transaction.shop_id)
+        .all()
+    )
+    avg_ratings = dict(
+        db.query(models.Review.shop_id, func.avg(models.Review.rating))
+        .filter(models.Review.shop_id.in_(shop_ids))
+        .group_by(models.Review.shop_id)
+        .all()
+    )
+
+    return [
+        {
+            "id": shop.id,
+            "name": shop.name,
+            "category": shop.category,
+            "description": shop.description,
+            "contact": shop.contact,
+            "cashback_rate": shop.cashback_rate,
+            "is_active": shop.is_active,
+            "created_at": shop.created_at.isoformat(),
+            "total_transactions": txn_counts.get(shop.id, 0),
+            "total_cashback_issued": round(cashback_sums.get(shop.id) or 0.0, 2),
+            "average_rating": round(avg_ratings[shop.id], 2) if avg_ratings.get(shop.id) is not None else None,
+        }
+        for shop in shops
+    ]
 
 
 @router.get("/customers")
-def list_customers(_admin: models.User = Depends(_require_admin), db: Session = Depends(get_db)):
-    customers = db.query(models.User).filter(models.User.role == models.UserRole.customer).order_by(models.User.created_at.desc()).all()
-    out = []
-    for customer in customers:
-        total_balance = (
-            db.query(func.sum(models.Wallet.balance)).filter(models.Wallet.customer_id == customer.id).scalar()
-        )
-        wallet_count = db.query(models.Wallet).filter(models.Wallet.customer_id == customer.id, models.Wallet.balance > 0).count()
-        out.append(
-            {
-                "id": customer.id,
-                "name": customer.name,
-                "contact": customer.contact,
-                "created_at": customer.created_at.isoformat(),
-                "total_balance": round(total_balance, 2) if total_balance is not None else 0.0,
-                "wallet_count": wallet_count,
-            }
-        )
-    return out
+def list_customers(
+    skip: int = 0,
+    limit: int = Query(100, le=MAX_PAGE_SIZE),
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    customers = (
+        db.query(models.User)
+        .filter(models.User.role == models.UserRole.customer)
+        .order_by(models.User.created_at.desc())
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    customer_ids = [c.id for c in customers]
+
+    total_balances = dict(
+        db.query(models.Wallet.customer_id, func.sum(models.Wallet.balance))
+        .filter(models.Wallet.customer_id.in_(customer_ids))
+        .group_by(models.Wallet.customer_id)
+        .all()
+    )
+    wallet_counts = dict(
+        db.query(models.Wallet.customer_id, func.count(models.Wallet.id))
+        .filter(models.Wallet.customer_id.in_(customer_ids), models.Wallet.balance > 0)
+        .group_by(models.Wallet.customer_id)
+        .all()
+    )
+
+    return [
+        {
+            "id": customer.id,
+            "name": customer.name,
+            "contact": customer.contact,
+            "created_at": customer.created_at.isoformat(),
+            "total_balance": round(total_balances.get(customer.id) or 0.0, 2),
+            "wallet_count": wallet_counts.get(customer.id, 0),
+        }
+        for customer in customers
+    ]
 
 
 @router.get("/transactions")
 def list_transactions(
     shop_id: Optional[int] = None,
+    skip: int = 0,
+    limit: int = Query(100, le=MAX_PAGE_SIZE),
     _admin: models.User = Depends(_require_admin),
     db: Session = Depends(get_db),
 ):
-    query = db.query(models.Transaction)
+    query = db.query(models.Transaction).options(
+        joinedload(models.Transaction.shop), joinedload(models.Transaction.customer)
+    )
     if shop_id is not None:
         query = query.filter(models.Transaction.shop_id == shop_id)
-    txns = query.order_by(models.Transaction.created_at.desc()).all()
+    txns = query.order_by(models.Transaction.created_at.desc()).offset(skip).limit(limit).all()
     return [
         {
             **transaction_out(t),
@@ -153,13 +227,15 @@ def list_transactions(
 @router.get("/reviews")
 def list_reviews(
     shop_id: Optional[int] = None,
+    skip: int = 0,
+    limit: int = Query(100, le=MAX_PAGE_SIZE),
     _admin: models.User = Depends(_require_admin),
     db: Session = Depends(get_db),
 ):
-    query = db.query(models.Review)
+    query = db.query(models.Review).options(joinedload(models.Review.shop), joinedload(models.Review.customer))
     if shop_id is not None:
         query = query.filter(models.Review.shop_id == shop_id)
-    reviews = query.order_by(models.Review.created_at.desc()).all()
+    reviews = query.order_by(models.Review.created_at.desc()).offset(skip).limit(limit).all()
     return [
         {
             **review_out(r),

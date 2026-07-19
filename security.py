@@ -35,6 +35,11 @@ def principal_role(principal: Principal) -> str:
 
 
 def set_session_principal(request: Request, principal: Principal) -> None:
+    # Sessions here are a signed cookie, not a server-side store, so there's no
+    # session ID to rotate — the equivalent protection is wiping any prior
+    # session content at the login boundary, closing session-fixation (an
+    # attacker who planted a session cookie before login can't inherit it).
+    request.session.clear()
     kind = "shop" if isinstance(principal, models.Shop) else "user"
     request.session["principal"] = {"kind": kind, "id": principal.id}
 

@@ -62,8 +62,8 @@ class Wallet(Base):
     __table_args__ = (UniqueConstraint("customer_id", "shop_id", name="uq_wallet_customer_shop"),)
 
     id = Column(Integer, primary_key=True, index=True)
-    customer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
-    shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False)
+    customer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False, index=True)
     balance = Column(Float, default=0.0, nullable=False)
 
     customer = relationship("User", back_populates="wallets")
@@ -74,8 +74,8 @@ class Transaction(Base):
     __tablename__ = "transactions"
 
     id = Column(Integer, primary_key=True, index=True)
-    shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False)
-    customer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False, index=True)
+    customer_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     amount = Column(Float, nullable=False)
     cashback_amount = Column(Float, nullable=False)
     qr_token = Column(String, unique=True, index=True, nullable=False)
@@ -92,8 +92,8 @@ class Review(Base):
     __tablename__ = "reviews"
 
     id = Column(Integer, primary_key=True, index=True)
-    shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False)
-    customer_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False, index=True)
+    customer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     transaction_id = Column(Integer, ForeignKey("transactions.id"), unique=True, nullable=False)
     rating = Column(Integer, nullable=False)
     comment = Column(Text, nullable=True)
@@ -102,3 +102,19 @@ class Review(Base):
     shop = relationship("Shop", back_populates="reviews")
     customer = relationship("User", back_populates="reviews")
     transaction = relationship("Transaction", back_populates="review")
+
+
+class PasswordResetToken(Base):
+    """A single-use, time-limited token for the forgot/reset-password flow.
+    Kept as its own table (rather than columns on User/Shop) since a principal
+    is either a User or a Shop — mirrors how session principals are modeled."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String, nullable=False)  # "user" or "shop"
+    principal_id = Column(Integer, nullable=False, index=True)
+    token = Column(String, unique=True, index=True, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    used = Column(Boolean, default=False, nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)

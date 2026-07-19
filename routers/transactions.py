@@ -2,9 +2,9 @@ import datetime
 import io
 
 import qrcode
-from fastapi import APIRouter, Depends, Form, HTTPException
+from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from fastapi.responses import Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 import models
 from database import get_db
@@ -12,6 +12,8 @@ from security import generate_qr_token, require_role
 from serializers import transaction_out
 
 router = APIRouter(prefix="/transactions", tags=["transactions"])
+
+MAX_PAGE_SIZE = 200
 
 
 @router.post("/create")
@@ -95,13 +97,18 @@ def claim_transaction(
 
 @router.get("/mine")
 def my_transactions(
+    skip: int = 0,
+    limit: int = Query(100, le=MAX_PAGE_SIZE),
     customer: models.User = Depends(require_role("customer")),
     db: Session = Depends(get_db),
 ):
     txns = (
         db.query(models.Transaction)
+        .options(joinedload(models.Transaction.shop))
         .filter(models.Transaction.customer_id == customer.id)
         .order_by(models.Transaction.claimed_at.desc())
+        .offset(skip)
+        .limit(limit)
         .all()
     )
     return [transaction_out(t) for t in txns]
@@ -109,13 +116,18 @@ def my_transactions(
 
 @router.get("/shop-mine")
 def shop_transactions(
+    skip: int = 0,
+    limit: int = Query(100, le=MAX_PAGE_SIZE),
     shop: models.Shop = Depends(require_role("shop")),
     db: Session = Depends(get_db),
 ):
     txns = (
         db.query(models.Transaction)
+        .options(joinedload(models.Transaction.shop))
         .filter(models.Transaction.shop_id == shop.id)
         .order_by(models.Transaction.created_at.desc())
+        .offset(skip)
+        .limit(limit)
         .all()
     )
     return [transaction_out(t) for t in txns]

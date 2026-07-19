@@ -1,21 +1,36 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
 
 import models
-from config import FRONTEND_ORIGINS, SESSION_SECRET
-from database import Base, SessionLocal, engine
+from config import FRONTEND_ORIGINS, SECURE_COOKIES, SESSION_SECRET
+from database import SessionLocal
+from rate_limit import limiter
 from routers import admin, auth, reviews, shops, transactions, users, wallets
 from security import hash_password
 
-Base.metadata.create_all(bind=engine)
+# Schema is now managed by Alembic (see alembic/) instead of create_all — run
+# `alembic upgrade head` before starting the server. See backend/README.md.
 
 app = FastAPI(title="StorePass API")
 
-# Demo-only: fixed secret + cookie sessions instead of JWT. Not production practice —
-# fine for a local demo where backend and frontend run on localhost.
-app.add_middleware(SessionMiddleware, secret_key=SESSION_SECRET)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_middleware(SlowAPIMiddleware)
+
+# Demo-only: cookie sessions instead of JWT — fine for a local demo where backend
+# and frontend run on localhost. SESSION_SECRET must be set via env var outside
+# DEBUG mode (see config.py); cookies get the Secure flag once SECURE_COOKIES is on.
+app.add_middleware(
+    SessionMiddleware,
+    secret_key=SESSION_SECRET,
+    https_only=SECURE_COOKIES,
+    same_site="lax",
+)
 
 app.add_middleware(
     CORSMiddleware,
