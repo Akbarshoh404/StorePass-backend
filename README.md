@@ -217,15 +217,49 @@ results merged in Python by ID) or `joinedload()` where a single related
 row is needed. `Wallet`/`Transaction`/`Review`'s foreign key columns
 (`customer_id`, `shop_id`) are indexed for the same reason.
 
-## Deploying (Fly.io)
+## Deploying — full tutorial (Neon + Fly.io, $0)
 
-`Dockerfile`, `fly.toml`, and `.dockerignore` are already set up — SQLite
-needs a **persistent volume** (Fly's filesystem is otherwise ephemeral),
-and `DATABASE_URL` is env-overridable for exactly this (`database.py`).
+Two free services, no card required for either: **Neon** hosts the Postgres
+database, **Fly.io** hosts the API. `Dockerfile`, `fly.toml`, and
+`.dockerignore` are already set up for this. Everything involving an
+account/login is yours to do — I can't create accounts or log into web
+consoles for you — but once you've got a connection string or you're
+`fly auth login`'d, I can run any of the commands below for you instead of
+you typing them.
 
-The account creation, login, and app naming below are yours to do — I can't
-do those steps for you. Once you're authenticated, I can run the `fly`
-commands themselves if you'd rather not type them.
+### Part 1 — Database (Neon)
+
+1. Go to [neon.tech](https://neon.tech), sign up (free), create a project.
+2. On the project dashboard, click **Connect** (or "Connection Details").
+   There's a **Role** dropdown — make sure it's set to the default owner
+   role (usually named like `neondb_owner`), **not** `authenticator`.
+   Neon projects with "Data API"/RLS features enabled also show an
+   `authenticator` role in that same dropdown — that role is scoped for
+   REST/RLS access only and **cannot** `CREATE TABLE`, so migrations fail
+   with `permission denied for schema public` if you copy that one by
+   mistake. The owner-role string looks like:
+   ```
+   postgresql://neondb_owner:<password>@<host>/<dbname>?sslmode=require&channel_binding=require
+   ```
+3. Put that string in `backend/.env` (already gitignored — never commit it):
+   ```
+   DATABASE_URL=postgresql://neondb_owner:...
+   ```
+4. Create the schema:
+   ```bash
+   pip install -r requirements-dev.txt   # if you haven't already — pulls in psycopg2-binary, python-dotenv
+   alembic upgrade head
+   ```
+   This should finish silently. If it 400s/permission-denies again, you
+   still have the wrong role selected — go back to step 2.
+5. Sanity check:
+   ```bash
+   uvicorn main:app --reload
+   ```
+   Should boot cleanly and print the seeded demo accounts. If it doesn't,
+   the migration in step 4 didn't actually complete against this database.
+
+### Part 2 — Backend compute (Fly.io)
 
 1. **Install the CLI** and create a Fly account (free): follow
    [fly.io/docs/hands-on/install-flyctl](https://fly.io/docs/hands-on/install-flyctl/),
@@ -233,32 +267,37 @@ commands themselves if you'd rather not type them.
 2. **Pick a unique app name** — edit `app = "storepass-backend"` in
    `fly.toml` to something not already taken, or let `fly launch` assign
    one.
-3. **Create the persistent volume** (matches `fly.toml`'s `[mounts]`):
+3. **Set secrets** — never commit these, `fly secrets set` stores them
+   encrypted and they're separate from `fly.toml`:
    ```bash
-   fly volumes create storepass_data --size 1 --region iad --app <your-app-name>
-   ```
-   (use the same `--region` you set as `primary_region` in `fly.toml`.)
-4. **Set secrets** — never commit these, `fly secrets set` stores them
-   encrypted:
-   ```bash
+   fly secrets set DATABASE_URL="postgresql://neondb_owner:..." --app <your-app-name>
    fly secrets set SESSION_SECRET="$(openssl rand -hex 32)" --app <your-app-name>
    fly secrets set FRONTEND_ORIGINS="https://your-frontend-domain" --app <your-app-name>
    ```
    `FRONTEND_ORIGINS` is whatever origin(s) will call this API with
    cookies — your deployed frontend's URL (or `http://localhost:5173` while
-   you're still testing against a local frontend).
-5. **Deploy**:
+   you're still testing against a local frontend). Use the **same** Neon
+   connection string from Part 1.
+4. **Deploy**:
    ```bash
    fly deploy --app <your-app-name>
    ```
-6. Point clients at the deployed API: the frontend's `VITE_API_URL` and the
+5. Point clients at the deployed API: the frontend's `VITE_API_URL` and the
    mobile app's Server settings both need to change from `localhost` to
    `https://<your-app-name>.fly.dev`.
 
 `DEBUG=false` is already set in `fly.toml`'s `[env]` — this is what makes
 `SESSION_SECRET` required (startup fails without it) and turns on the
 cookie's `Secure` flag, both of which only make sense once you're actually
-serving over HTTPS (which Fly provides automatically).
+serving over HTTPS (which Fly provides automatically). No `[mounts]`/volume
+is needed anymore — the database lives on Neon, not on Fly's disk, so the
+container's own filesystem can stay fully disposable.
+
+### Costs
+
+Both Neon's and Fly's free tiers exist as of this writing, but pricing/free
+allowances change over time on every hosting platform — double check current
+terms on each site before relying on this staying $0 indefinitely.
 
 ## Project layout
 

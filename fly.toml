@@ -8,13 +8,11 @@ primary_region = "iad"
 
 [env]
   DEBUG = "false"
-  DATABASE_URL = "sqlite:////data/storepass.db"
-  # Set the real values as secrets, not here — see backend/README.md:
-  #   fly secrets set SESSION_SECRET="..." FRONTEND_ORIGINS="https://your-frontend-domain"
-
-[mounts]
-  source = "storepass_data"
-  destination = "/data"
+  # DATABASE_URL, SESSION_SECRET, FRONTEND_ORIGINS, FIREBASE_PROJECT_ID are
+  # secrets, not set here — see backend/README.md's "Deploying" section:
+  #   fly secrets set DATABASE_URL="postgresql://..." SESSION_SECRET="..." FRONTEND_ORIGINS="https://..."
+  # No [mounts]/volume needed — the database is Neon (external Postgres),
+  # not a local SQLite file, so this app's own filesystem stays disposable.
 
 [http_service]
   internal_port = 8000
