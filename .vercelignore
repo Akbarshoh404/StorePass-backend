@@ -2,9 +2,8 @@
 __pycache__/
 **/__pycache__/
 *.pyc
+tests/
+.pytest_cache/
 storepass.db
 storepass.db.bak
 _baseline_scratch.db
-.env
-tests/
-.pytest_cache/

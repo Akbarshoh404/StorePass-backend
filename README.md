@@ -45,8 +45,9 @@ re-run any time; it's a no-op once you're already at `head`.
 
 ## Configuration
 
-Copy `.env.example` to `.env` (or just export the variables) if you need to
-change the defaults:
+Real values live in `backend/.env` (gitignored, never committed). This is a
+single-owner project, not a template — there's no `.env.example` to copy;
+just edit `.env` directly:
 
 | Variable            | Default                                  | Purpose                                                                          |
 | -------------------- | ------------------------------------------ | ----------------------------------------------------------------------------------- |
@@ -217,15 +218,21 @@ results merged in Python by ID) or `joinedload()` where a single related
 row is needed. `Wallet`/`Transaction`/`Review`'s foreign key columns
 (`customer_id`, `shop_id`) are indexed for the same reason.
 
-## Deploying — full tutorial (Neon + Fly.io, $0)
+## Deploying — full tutorial (Neon + Vercel, $0)
 
-Two free services, no card required for either: **Neon** hosts the Postgres
-database, **Fly.io** hosts the API. `Dockerfile`, `fly.toml`, and
-`.dockerignore` are already set up for this. Everything involving an
+**Neon** hosts the Postgres database, **Vercel** hosts the API as a Python
+serverless function (`api/index.py` re-exports the FastAPI `app`;
+`vercel.json` routes every path to it). Everything involving an
 account/login is yours to do — I can't create accounts or log into web
-consoles for you — but once you've got a connection string or you're
-`fly auth login`'d, I can run any of the commands below for you instead of
-you typing them.
+consoles for you — but once you're logged into the `vercel` CLI, I can run
+the deploy commands for you instead of you typing them.
+
+One real tradeoff of serverless: `slowapi`'s rate limiting (see
+[Rate limiting](#rate-limiting)) stores counters in memory. On Vercel, each
+invocation can land on a different, short-lived instance, so the limiter
+resets far more often than "5 per minute" implies — it still helps, but
+don't treat it as a hard guarantee the way it is when running as a single
+long-lived process (e.g. `uvicorn --reload` locally).
 
 ### Part 1 — Database (Neon)
 
@@ -259,45 +266,52 @@ you typing them.
    Should boot cleanly and print the seeded demo accounts. If it doesn't,
    the migration in step 4 didn't actually complete against this database.
 
-### Part 2 — Backend compute (Fly.io)
+### Part 2 — Backend compute (Vercel)
 
-1. **Install the CLI** and create a Fly account (free): follow
-   [fly.io/docs/hands-on/install-flyctl](https://fly.io/docs/hands-on/install-flyctl/),
-   then `fly auth login` (opens a browser to sign in/sign up).
-2. **Pick a unique app name** — edit `app = "storepass-backend"` in
-   `fly.toml` to something not already taken, or let `fly launch` assign
-   one.
-3. **Set secrets** — never commit these, `fly secrets set` stores them
-   encrypted and they're separate from `fly.toml`:
+1. **Install the CLI** and log in (free account):
    ```bash
-   fly secrets set DATABASE_URL="postgresql://neondb_owner:..." --app <your-app-name>
-   fly secrets set SESSION_SECRET="$(openssl rand -hex 32)" --app <your-app-name>
-   fly secrets set FRONTEND_ORIGINS="https://your-frontend-domain" --app <your-app-name>
+   npm install -g vercel
+   vercel login
+   ```
+2. **From `backend/`, link the project**:
+   ```bash
+   cd backend
+   vercel link
+   ```
+   Follow the prompts (new project, pick a name/scope).
+3. **Set environment variables** — never commit these; `vercel env add`
+   stores them encrypted per-environment (do this for `production`, and
+   again for `preview`/`development` if you want those to work too):
+   ```bash
+   vercel env add DATABASE_URL production
+   vercel env add SESSION_SECRET production
+   vercel env add FRONTEND_ORIGINS production
+   vercel env add DEBUG production        # value: false
+   vercel env add FIREBASE_PROJECT_ID production
+   vercel env add FIREBASE_SERVICE_ACCOUNT_JSON production   # if Firebase user sync is enabled — see below
    ```
    `FRONTEND_ORIGINS` is whatever origin(s) will call this API with
-   cookies — your deployed frontend's URL (or `http://localhost:5173` while
-   you're still testing against a local frontend). Use the **same** Neon
-   connection string from Part 1.
+   cookies — your deployed frontend's URL. Use the **same** Neon connection
+   string from Part 1.
 4. **Deploy**:
    ```bash
-   fly deploy --app <your-app-name>
+   vercel deploy --prod
    ```
 5. Point clients at the deployed API: the frontend's `VITE_API_URL` and the
    mobile app's Server settings both need to change from `localhost` to
-   `https://<your-app-name>.fly.dev`.
+   the printed `https://your-project.vercel.app` URL.
 
-`DEBUG=false` is already set in `fly.toml`'s `[env]` — this is what makes
-`SESSION_SECRET` required (startup fails without it) and turns on the
-cookie's `Secure` flag, both of which only make sense once you're actually
-serving over HTTPS (which Fly provides automatically). No `[mounts]`/volume
-is needed anymore — the database lives on Neon, not on Fly's disk, so the
-container's own filesystem can stay fully disposable.
+`DEBUG=false` is what makes `SESSION_SECRET` required (startup fails
+without it) and turns on the cookie's `Secure` flag, both of which only
+make sense once you're actually serving over HTTPS (which Vercel provides
+automatically).
 
 ### Costs
 
-Both Neon's and Fly's free tiers exist as of this writing, but pricing/free
-allowances change over time on every hosting platform — double check current
-terms on each site before relying on this staying $0 indefinitely.
+Neon's and Vercel's free tiers both exist as of this writing, but
+pricing/free allowances change over time on every hosting platform — double
+check current terms on each site before relying on this staying $0
+indefinitely.
 
 ## Project layout
 
