@@ -13,14 +13,19 @@ def principal_out(principal) -> dict:
             "category": principal.category,
             "description": principal.description,
             "logo_url": principal.logo_url,
+            "address": principal.address,
+            "phone": principal.phone,
+            "hours": principal.hours,
             "cashback_rate": principal.cashback_rate,
             "is_active": principal.is_active,
+            "has_password": principal.has_password,
         }
     return {
         "id": principal.id,
         "name": principal.name,
         "contact": principal.contact,
         "role": principal.role.value,
+        "has_password": principal.has_password,
     }
 
 
@@ -31,6 +36,9 @@ def shop_out(shop: models.Shop, wallet_balance: float | None = None) -> dict:
         "category": shop.category,
         "description": shop.description,
         "logo_url": shop.logo_url,
+        "address": shop.address,
+        "phone": shop.phone,
+        "hours": shop.hours,
         "cashback_rate": shop.cashback_rate,
         "is_active": shop.is_active,
     }

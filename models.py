@@ -28,6 +28,7 @@ class User(Base):
     name = Column(String, nullable=False)
     contact = Column(String, unique=True, nullable=False)
     hashed_password = Column(String, nullable=False)
+    has_password = Column(Boolean, default=True, nullable=False)
     role = Column(Enum(UserRole), nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
@@ -46,8 +47,12 @@ class Shop(Base):
     hashed_password = Column(String, nullable=False)
     description = Column(Text, default="", nullable=False)
     logo_url = Column(String, nullable=True)
+    address = Column(String, nullable=True)
+    phone = Column(String, nullable=True)
+    hours = Column(String, nullable=True)
     cashback_rate = Column(Float, default=0.01, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    has_password = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
     wallets = relationship("Wallet", back_populates="shop")

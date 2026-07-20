@@ -89,6 +89,9 @@ def test_google_signin_creates_new_customer(client, monkeypatch):
     assert data["contact"] == "newgoogle@test.com"
     assert data["name"] == "New Googler"
     assert data["role"] == "customer"
+    # random, unknown password under the hood — flagged so the UI can prompt
+    # the user to set a real one rather than claiming the account is protected
+    assert data["has_password"] is False
 
     # session cookie was set, same as password login
     resp = client.get("/users/me")
@@ -160,3 +163,40 @@ def test_reset_password_end_to_end(client, session_factory, capsys):
     # token is single-use
     resp = client.post("/auth/reset-password", data={"token": token, "password": "yet-another-password"})
     assert resp.status_code == 400
+
+
+def test_set_password_requires_current_password_when_already_set(client):
+    register_customer(client)
+    resp = client.put("/users/me", data={"password": "a-new-password"})
+    assert resp.status_code == 400
+
+    resp = client.put(
+        "/users/me", data={"password": "a-new-password", "current_password": "wrong-password"}
+    )
+    assert resp.status_code == 400
+
+    resp = client.put(
+        "/users/me", data={"password": "a-new-password", "current_password": "customer-password"}
+    )
+    assert resp.status_code == 200
+    assert resp.json()["has_password"] is True
+
+
+def test_set_password_without_current_password_when_google_only(client, monkeypatch):
+    monkeypatch.setattr(
+        "routers.auth.verify_google_id_token",
+        lambda token: {"email": "passwordless@test.com", "name": "No Password Yet"},
+    )
+    resp = client.post("/auth/google", data={"id_token": "fake-token"})
+    assert resp.json()["has_password"] is False
+
+    # no current_password needed — there's no real one to prove knowledge of
+    resp = client.put("/users/me", data={"password": "brand-new-password"})
+    assert resp.status_code == 200
+    assert resp.json()["has_password"] is True
+
+    client.post("/auth/logout")
+    resp = client.post(
+        "/auth/login", data={"contact": "passwordless@test.com", "password": "brand-new-password"}
+    )
+    assert resp.status_code == 200

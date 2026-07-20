@@ -115,8 +115,10 @@ def google_login(request: Request, id_token: str = Form(...), db: Session = Depe
             name=claims.get("name") or email.split("@")[0],
             contact=email,
             # Random, never-shared password — this account only ever signs in
-            # via Google, but "forgot password" still works to set a real one.
+            # via Google. has_password=False surfaces "add a password" in the
+            # UI so this account can also sign in without Google if needed.
             hashed_password=hash_password(secrets.token_urlsafe(32)),
+            has_password=False,
             role=models.UserRole.customer,
         )
         db.add(user)
@@ -182,6 +184,7 @@ def reset_password(request: Request, token: str = Form(...), password: str = For
         raise HTTPException(status_code=400, detail="This reset code is invalid or has expired")
 
     principal.hashed_password = hash_password(password)
+    principal.has_password = True
     reset.used = True
     db.commit()
 

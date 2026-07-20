@@ -26,6 +26,9 @@ def create_shop(
     password: str = Form(...),
     description: str = Form(""),
     logo_url: Optional[str] = Form(None),
+    address: Optional[str] = Form(None),
+    phone: Optional[str] = Form(None),
+    hours: Optional[str] = Form(None),
     cashback_rate: float = Form(DEFAULT_CASHBACK_RATE),
     _admin: models.User = Depends(_require_admin),
     db: Session = Depends(get_db),
@@ -44,6 +47,9 @@ def create_shop(
         hashed_password=hash_password(password),
         description=description,
         logo_url=logo_url,
+        address=address,
+        phone=phone,
+        hours=hours,
         cashback_rate=cashback_rate,
     )
     db.add(shop)
@@ -59,6 +65,9 @@ def update_shop(
     category: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
     logo_url: Optional[str] = Form(None),
+    address: Optional[str] = Form(None),
+    phone: Optional[str] = Form(None),
+    hours: Optional[str] = Form(None),
     cashback_rate: Optional[float] = Form(None),
     is_active: Optional[bool] = Form(None),
     _admin: models.User = Depends(_require_admin),
@@ -76,6 +85,12 @@ def update_shop(
         shop.description = description
     if logo_url is not None:
         shop.logo_url = logo_url
+    if address is not None:
+        shop.address = address
+    if phone is not None:
+        shop.phone = phone
+    if hours is not None:
+        shop.hours = hours
     if cashback_rate is not None:
         if cashback_rate < 0 or cashback_rate > 1:
             raise HTTPException(status_code=400, detail="Cashback rate must be between 0 and 1")
@@ -103,6 +118,9 @@ def _shop_admin_out(db: Session, shop: models.Shop) -> dict:
         "category": shop.category,
         "description": shop.description,
         "logo_url": shop.logo_url,
+        "address": shop.address,
+        "phone": shop.phone,
+        "hours": shop.hours,
         "contact": shop.contact,
         "cashback_rate": shop.cashback_rate,
         "is_active": shop.is_active,
@@ -153,6 +171,9 @@ def list_shops(
             "category": shop.category,
             "description": shop.description,
             "logo_url": shop.logo_url,
+            "address": shop.address,
+            "phone": shop.phone,
+            "hours": shop.hours,
             "contact": shop.contact,
             "cashback_rate": shop.cashback_rate,
             "is_active": shop.is_active,
