@@ -1,6 +1,11 @@
+import csv
+import datetime
+import decimal
+import io
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
@@ -8,7 +13,7 @@ import models
 from config import DEFAULT_CASHBACK_RATE
 from database import get_db
 from security import hash_password, require_role
-from serializers import review_out, transaction_out
+from serializers import money, review_out, transaction_out
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 _require_admin = require_role("admin")
@@ -126,7 +131,7 @@ def _shop_admin_out(db: Session, shop: models.Shop) -> dict:
         "is_active": shop.is_active,
         "created_at": shop.created_at.isoformat(),
         "total_transactions": total_transactions,
-        "total_cashback_issued": round(total_cashback, 2) if total_cashback is not None else 0.0,
+        "total_cashback_issued": money(total_cashback),
         "average_rating": round(avg_rating, 2) if avg_rating is not None else None,
     }
 
@@ -179,7 +184,7 @@ def list_shops(
             "is_active": shop.is_active,
             "created_at": shop.created_at.isoformat(),
             "total_transactions": txn_counts.get(shop.id, 0),
-            "total_cashback_issued": round(cashback_sums.get(shop.id) or 0.0, 2),
+            "total_cashback_issued": money(cashback_sums.get(shop.id)),
             "average_rating": round(avg_ratings[shop.id], 2) if avg_ratings.get(shop.id) is not None else None,
         }
         for shop in shops
@@ -221,12 +226,127 @@ def list_customers(
             "id": customer.id,
             "name": customer.name,
             "contact": customer.contact,
+            "is_active": customer.is_active,
             "created_at": customer.created_at.isoformat(),
-            "total_balance": round(total_balances.get(customer.id) or 0.0, 2),
+            "total_balance": money(total_balances.get(customer.id)),
             "wallet_count": wallet_counts.get(customer.id, 0),
         }
         for customer in customers
     ]
+
+
+@router.post("/customers/{customer_id}/suspend")
+def suspend_customer(
+    customer_id: int,
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    customer = (
+        db.query(models.User)
+        .filter(models.User.id == customer_id, models.User.role == models.UserRole.customer)
+        .first()
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    customer.is_active = False
+    db.commit()
+    return {"ok": True, "id": customer.id, "is_active": customer.is_active}
+
+
+@router.post("/customers/{customer_id}/reactivate")
+def reactivate_customer(
+    customer_id: int,
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    customer = (
+        db.query(models.User)
+        .filter(models.User.id == customer_id, models.User.role == models.UserRole.customer)
+        .first()
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    customer.is_active = True
+    db.commit()
+    return {"ok": True, "id": customer.id, "is_active": customer.is_active}
+
+
+@router.post("/wallets/adjust")
+def adjust_wallet(
+    customer_id: int = Form(...),
+    shop_id: int = Form(...),
+    delta: float = Form(...),
+    note: Optional[str] = Form(None),
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    """Manual correction for a wallet balance — the only supported way to
+    undo the effect of an already-claimed transaction (a shop can only void
+    a still-pending one). Always writes a ledger entry, same as earn/redeem,
+    so an adjustment is auditable rather than a silent balance edit."""
+    if delta == 0:
+        raise HTTPException(status_code=400, detail="Delta must be non-zero")
+
+    customer = (
+        db.query(models.User)
+        .filter(models.User.id == customer_id, models.User.role == models.UserRole.customer)
+        .first()
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    shop = db.query(models.Shop).filter(models.Shop.id == shop_id).first()
+    if not shop:
+        raise HTTPException(status_code=404, detail="Shop not found")
+
+    wallet = (
+        db.query(models.Wallet)
+        .filter(models.Wallet.customer_id == customer_id, models.Wallet.shop_id == shop_id)
+        .with_for_update()
+        .first()
+    )
+    if not wallet:
+        wallet = models.Wallet(customer_id=customer_id, shop_id=shop_id, balance=decimal.Decimal("0.00"))
+        db.add(wallet)
+        db.flush()
+
+    delta_decimal = decimal.Decimal(str(delta)).quantize(decimal.Decimal("0.01"), rounding=decimal.ROUND_HALF_UP)
+    new_balance = wallet.balance + delta_decimal
+    if new_balance < 0:
+        raise HTTPException(status_code=400, detail="Adjustment would make the balance negative")
+
+    wallet.balance = new_balance
+    db.add(
+        models.WalletEntry(
+            wallet_id=wallet.id,
+            transaction_id=None,
+            kind=models.WalletEntryKind.adjustment,
+            delta=delta_decimal,
+            balance_after=wallet.balance,
+            note=note,
+        )
+    )
+    db.commit()
+    return {"ok": True, "customer_id": customer_id, "shop_id": shop_id, "balance": money(wallet.balance)}
+
+
+@router.post("/transactions/{transaction_id}/void")
+def void_transaction(
+    transaction_id: int,
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    """Admin version of the shop's void — not scoped to one shop, for
+    correcting any still-pending transaction platform-wide."""
+    txn = db.query(models.Transaction).filter(models.Transaction.id == transaction_id).first()
+    if not txn:
+        raise HTTPException(status_code=404, detail="Transaction not found")
+    if txn.status != models.TransactionStatus.pending:
+        raise HTTPException(status_code=400, detail="Only a pending (unclaimed) transaction can be voided")
+
+    txn.status = models.TransactionStatus.voided
+    db.commit()
+    db.refresh(txn)
+    return transaction_out(txn)
 
 
 @router.get("/transactions")
@@ -250,6 +370,49 @@ def list_transactions(
         }
         for t in txns
     ]
+
+
+def _transactions_csv(txns) -> io.StringIO:
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["id", "shop", "customer", "kind", "amount", "cashback_amount", "status", "created_at", "claimed_at"])
+    for t in txns:
+        writer.writerow(
+            [
+                t.id,
+                t.shop.name if t.shop else "",
+                t.customer.name if t.customer else "",
+                t.kind.value,
+                money(t.amount),
+                money(t.cashback_amount),
+                t.status.value,
+                t.created_at.isoformat(),
+                t.claimed_at.isoformat() if t.claimed_at else "",
+            ]
+        )
+    buf.seek(0)
+    return buf
+
+
+@router.get("/transactions/export")
+def export_transactions(
+    shop_id: Optional[int] = None,
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(models.Transaction).options(
+        joinedload(models.Transaction.shop), joinedload(models.Transaction.customer)
+    )
+    if shop_id is not None:
+        query = query.filter(models.Transaction.shop_id == shop_id)
+    txns = query.order_by(models.Transaction.created_at.desc()).all()
+    buf = _transactions_csv(txns)
+    filename = f"storepass-transactions-{datetime.date.today().isoformat()}.csv"
+    return StreamingResponse(
+        buf,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.get("/reviews")

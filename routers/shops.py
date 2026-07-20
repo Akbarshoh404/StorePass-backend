@@ -1,11 +1,13 @@
-from fastapi import APIRouter, Depends, HTTPException, Query
+from typing import Optional
+
+from fastapi import APIRouter, Depends, Form, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 import models
 from database import get_db
 from security import Principal, get_current_principal, require_role
-from serializers import review_out, transaction_out
+from serializers import money, review_out, transaction_out
 
 router = APIRouter(prefix="/shops", tags=["shops"])
 
@@ -29,7 +31,7 @@ def _wallet_balance(db: Session, customer_id: int, shop_id: int) -> float:
         .filter(models.Wallet.customer_id == customer_id, models.Wallet.shop_id == shop_id)
         .first()
     )
-    return wallet.balance if wallet else 0.0
+    return money(wallet.balance) if wallet else 0.0
 
 
 @router.get("")
@@ -84,9 +86,61 @@ def list_shops(
             "review_count": review_counts.get(shop.id, 0),
         }
         if is_customer:
-            entry["wallet_balance"] = wallet_balances.get(shop.id, 0.0)
+            entry["wallet_balance"] = money(wallet_balances.get(shop.id, 0.0))
         out.append(entry)
     return out
+
+
+@router.patch("/me")
+def update_my_shop(
+    name: Optional[str] = Form(None),
+    category: Optional[str] = Form(None),
+    description: Optional[str] = Form(None),
+    logo_url: Optional[str] = Form(None),
+    address: Optional[str] = Form(None),
+    phone: Optional[str] = Form(None),
+    hours: Optional[str] = Form(None),
+    shop: models.Shop = Depends(require_role("shop")),
+    db: Session = Depends(get_db),
+):
+    """Self-service profile editing — a shop no longer needs the admin to
+    change its own name/description/logo/contact info. Cashback rate and
+    is_active stay admin-only (they affect money and platform standing)."""
+    if name is not None:
+        name = name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Name cannot be empty")
+        shop.name = name
+    if category is not None:
+        category = category.strip()
+        if not category:
+            raise HTTPException(status_code=400, detail="Category cannot be empty")
+        shop.category = category
+    if description is not None:
+        shop.description = description
+    if logo_url is not None:
+        shop.logo_url = logo_url
+    if address is not None:
+        shop.address = address
+    if phone is not None:
+        shop.phone = phone
+    if hours is not None:
+        shop.hours = hours
+
+    db.commit()
+    db.refresh(shop)
+    return {
+        "id": shop.id,
+        "name": shop.name,
+        "category": shop.category,
+        "description": shop.description,
+        "logo_url": shop.logo_url,
+        "address": shop.address,
+        "phone": shop.phone,
+        "hours": shop.hours,
+        "cashback_rate": shop.cashback_rate,
+        "is_active": shop.is_active,
+    }
 
 
 @router.get("/{shop_id}")

@@ -67,6 +67,8 @@ def login(
 ):
     user = db.query(models.User).filter(models.User.contact == contact).first()
     if user and verify_password(password, user.hashed_password):
+        if not user.is_active:
+            raise HTTPException(status_code=403, detail="This account has been suspended")
         set_session_principal(request, user)
         return principal_out(user)
 
@@ -124,6 +126,8 @@ def google_login(request: Request, id_token: str = Form(...), db: Session = Depe
         db.add(user)
         db.commit()
         db.refresh(user)
+    elif not user.is_active:
+        raise HTTPException(status_code=403, detail="This account has been suspended")
 
     set_session_principal(request, user)
     return principal_out(user)

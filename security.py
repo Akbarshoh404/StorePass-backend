@@ -61,6 +61,12 @@ def require_principal(request: Request, db: Session = Depends(get_db)) -> Princi
     principal = get_current_principal(request, db)
     if not principal:
         raise HTTPException(status_code=401, detail="Not authenticated")
+    # A session cookie outlives a suspend action — check is_active on every
+    # request (not just at login) so deactivating an account takes effect
+    # immediately instead of waiting for the session to expire on its own.
+    if not principal.is_active:
+        request.session.clear()
+        raise HTTPException(status_code=403, detail="This account has been suspended")
     return principal
 
 

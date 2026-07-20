@@ -63,3 +63,41 @@ def test_shop_reviews_endpoint_is_public(client, shop):
     assert resp.status_code == 200
     assert len(resp.json()) == 1
     assert resp.json()[0]["comment"] == "Great!"
+
+
+def test_shop_can_reply_to_its_own_review(client, shop):
+    txn_id = _earn_and_claim(client, shop)
+    review = client.post("/reviews", data={"transaction_id": txn_id, "rating": 5, "comment": "Great!"}).json()
+    client.post("/auth/logout")
+
+    client.post("/auth/login", data={"contact": shop.contact, "password": "shop-password"})
+    resp = client.post(f"/reviews/{review['id']}/reply", data={"reply": "Thanks for visiting!"})
+    assert resp.status_code == 200
+    assert resp.json()["shop_reply"] == "Thanks for visiting!"
+    assert resp.json()["shop_reply_at"] is not None
+
+
+def test_shop_cannot_reply_to_another_shops_review(client, shop, session_factory):
+    import models
+    from security import hash_password
+
+    db = session_factory()
+    other_shop = models.Shop(
+        name="Other Shop",
+        category="Test",
+        contact="other-shop@test.com",
+        hashed_password=hash_password("other-password"),
+        cashback_rate=0.02,
+    )
+    db.add(other_shop)
+    db.commit()
+    db.refresh(other_shop)
+    db.close()
+
+    txn_id = _earn_and_claim(client, shop)
+    review = client.post("/reviews", data={"transaction_id": txn_id, "rating": 5}).json()
+    client.post("/auth/logout")
+
+    client.post("/auth/login", data={"contact": other_shop.contact, "password": "other-password"})
+    resp = client.post(f"/reviews/{review['id']}/reply", data={"reply": "Not mine"})
+    assert resp.status_code == 404

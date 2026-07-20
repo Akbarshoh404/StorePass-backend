@@ -1,3 +1,5 @@
+import datetime
+
 from fastapi import APIRouter, Depends, Form, HTTPException
 from sqlalchemy.orm import Session
 
@@ -36,6 +38,32 @@ def create_review(
         comment=(comment or "").strip() or None,
     )
     db.add(review)
+    db.commit()
+    db.refresh(review)
+    return review_out(review)
+
+
+@router.post("/{review_id}/reply")
+def reply_to_review(
+    review_id: int,
+    reply: str = Form(...),
+    shop: models.Shop = Depends(require_role("shop")),
+    db: Session = Depends(get_db),
+):
+    review = (
+        db.query(models.Review)
+        .filter(models.Review.id == review_id, models.Review.shop_id == shop.id)
+        .first()
+    )
+    if not review:
+        raise HTTPException(status_code=404, detail="Review not found")
+
+    reply = reply.strip()
+    if not reply:
+        raise HTTPException(status_code=400, detail="Reply cannot be empty")
+
+    review.shop_reply = reply
+    review.shop_reply_at = datetime.datetime.utcnow()
     db.commit()
     db.refresh(review)
     return review_out(review)

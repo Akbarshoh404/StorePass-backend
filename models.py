@@ -1,10 +1,25 @@
 import datetime
+import decimal
 import enum
 
-from sqlalchemy import Boolean, Column, DateTime, Enum, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Integer,
+    Numeric,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import relationship
 
 from database import Base
+
+ZERO = decimal.Decimal("0.00")
 
 
 class UserRole(str, enum.Enum):
@@ -15,6 +30,23 @@ class UserRole(str, enum.Enum):
 class TransactionStatus(str, enum.Enum):
     pending = "pending"
     claimed = "claimed"
+    voided = "voided"
+
+
+class TransactionKind(str, enum.Enum):
+    """earn: shop credits cashback to a customer's wallet (the original flow).
+    redeem: shop deducts from a customer's wallet balance (spending it back).
+    Both reuse the same QR/claim plumbing — this field is what claim_transaction
+    dispatches on to decide whether the wallet goes up or down."""
+
+    earn = "earn"
+    redeem = "redeem"
+
+
+class WalletEntryKind(str, enum.Enum):
+    earn = "earn"
+    redeem = "redeem"
+    adjustment = "adjustment"
 
 
 class User(Base):
@@ -30,6 +62,7 @@ class User(Base):
     hashed_password = Column(String, nullable=False)
     has_password = Column(Boolean, default=True, nullable=False)
     role = Column(Enum(UserRole), nullable=False)
+    is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
     wallets = relationship("Wallet", back_populates="customer")
@@ -70,10 +103,11 @@ class Wallet(Base):
     id = Column(Integer, primary_key=True, index=True)
     customer_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False, index=True)
-    balance = Column(Float, default=0.0, nullable=False)
+    balance = Column(Numeric(10, 2), default=ZERO, nullable=False)
 
     customer = relationship("User", back_populates="wallets")
     shop = relationship("Shop", back_populates="wallets")
+    entries = relationship("WalletEntry", back_populates="wallet", order_by="WalletEntry.created_at.desc()")
 
 
 class Transaction(Base):
@@ -82,16 +116,44 @@ class Transaction(Base):
     id = Column(Integer, primary_key=True, index=True)
     shop_id = Column(Integer, ForeignKey("shops.id"), nullable=False, index=True)
     customer_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
-    amount = Column(Float, nullable=False)
-    cashback_amount = Column(Float, nullable=False)
+    kind = Column(Enum(TransactionKind), default=TransactionKind.earn, nullable=False)
+    # earn: amount = purchase amount, cashback_amount = credit issued.
+    # redeem: amount = amount being deducted from the wallet, cashback_amount unused (0).
+    amount = Column(Numeric(10, 2), nullable=False)
+    cashback_amount = Column(Numeric(10, 2), default=ZERO, nullable=False)
     qr_token = Column(String, unique=True, index=True, nullable=False)
     status = Column(Enum(TransactionStatus), default=TransactionStatus.pending, nullable=False)
+    # A QR left unclaimed forever would be claimable indefinitely by anyone who
+    # ever saw it (e.g. a photo of a cashier's screen) — pending transactions
+    # expire and can no longer be claimed after this.
+    expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
     claimed_at = Column(DateTime, nullable=True)
 
     shop = relationship("Shop", back_populates="transactions")
     customer = relationship("User", back_populates="transactions")
     review = relationship("Review", back_populates="transaction", uselist=False)
+    wallet_entry = relationship("WalletEntry", back_populates="transaction", uselist=False)
+
+
+class WalletEntry(Base):
+    """Append-only ledger behind Wallet.balance — every balance change (earn,
+    redeem, or an admin adjustment) writes one row here, so a balance can
+    always be reconstructed/audited instead of trusting a bare mutable float."""
+
+    __tablename__ = "wallet_entries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    wallet_id = Column(Integer, ForeignKey("wallets.id"), nullable=False, index=True)
+    transaction_id = Column(Integer, ForeignKey("transactions.id"), nullable=True, index=True)
+    kind = Column(Enum(WalletEntryKind), nullable=False)
+    delta = Column(Numeric(10, 2), nullable=False)
+    balance_after = Column(Numeric(10, 2), nullable=False)
+    note = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
+
+    wallet = relationship("Wallet", back_populates="entries")
+    transaction = relationship("Transaction", back_populates="wallet_entry")
 
 
 class Review(Base):
@@ -103,6 +165,8 @@ class Review(Base):
     transaction_id = Column(Integer, ForeignKey("transactions.id"), unique=True, nullable=False)
     rating = Column(Integer, nullable=False)
     comment = Column(Text, nullable=True)
+    shop_reply = Column(Text, nullable=True)
+    shop_reply_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
 
     shop = relationship("Shop", back_populates="reviews")

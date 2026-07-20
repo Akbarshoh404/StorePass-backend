@@ -10,6 +10,10 @@ load_dotenv()
 # specify one.
 DEFAULT_CASHBACK_RATE = 0.01
 
+# How long a generated QR (earn or redeem) stays claimable. Keeps a photo of a
+# cashier's screen from being claimable indefinitely.
+QR_EXPIRY_MINUTES = 30
+
 # Origin(s) allowed to call this API with credentials (cookies). Comma-separated
 # for multiple — stripped so "a, b" and "a,b" both work; CORS matching is exact,
 # so an unstripped leading space (e.g. " https://example.com") silently never
