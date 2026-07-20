@@ -68,6 +68,7 @@ def update_shop(
     shop_id: int,
     name: Optional[str] = Form(None),
     category: Optional[str] = Form(None),
+    contact: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
     logo_url: Optional[str] = Form(None),
     address: Optional[str] = Form(None),
@@ -86,6 +87,15 @@ def update_shop(
         shop.name = name
     if category is not None:
         shop.category = category
+    if contact is not None:
+        contact = contact.strip()
+        if not contact:
+            raise HTTPException(status_code=400, detail="Contact cannot be empty")
+        taken_by_shop = db.query(models.Shop).filter(models.Shop.contact == contact, models.Shop.id != shop_id).first()
+        taken_by_user = db.query(models.User).filter(models.User.contact == contact).first()
+        if taken_by_shop or taken_by_user:
+            raise HTTPException(status_code=400, detail="Another account already uses that contact")
+        shop.contact = contact
     if description is not None:
         shop.description = description
     if logo_url is not None:

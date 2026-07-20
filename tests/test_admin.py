@@ -31,6 +31,29 @@ def test_admin_create_shop(client, admin):
     assert data["average_rating"] is None
 
 
+def test_admin_can_edit_shop_contact(client, admin, shop):
+    _login_admin(client, admin)
+    resp = client.patch(f"/admin/shops/{shop.id}", data={"contact": "new-contact@test.com"})
+    assert resp.status_code == 200
+    assert resp.json()["contact"] == "new-contact@test.com"
+    client.post("/auth/logout")
+
+    resp = client.post("/auth/login", data={"contact": "new-contact@test.com", "password": "shop-password"})
+    assert resp.status_code == 200
+
+
+def test_admin_cannot_edit_shop_to_a_taken_contact(client, admin, shop):
+    _login_admin(client, admin)
+    client.post("/auth/logout")
+    customer = register_customer(client)
+    client.post("/auth/logout")
+
+    _login_admin(client, admin)
+    resp = client.patch(f"/admin/shops/{shop.id}", data={"contact": "customer@test.com"})
+    assert resp.status_code == 400
+    assert customer["contact"] == "customer@test.com"
+
+
 def test_admin_list_shops_reflects_stats(client, admin, shop):
     _login_admin(client, admin)
     client.post("/auth/logout")
