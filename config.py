@@ -10,8 +10,13 @@ load_dotenv()
 # specify one.
 DEFAULT_CASHBACK_RATE = 0.01
 
-# Origin(s) allowed to call this API with credentials (cookies). Comma-separated for multiple.
-FRONTEND_ORIGINS = os.environ.get("FRONTEND_ORIGINS", "http://localhost:5173").split(",")
+# Origin(s) allowed to call this API with credentials (cookies). Comma-separated
+# for multiple — stripped so "a, b" and "a,b" both work; CORS matching is exact,
+# so an unstripped leading space (e.g. " https://example.com") silently never
+# matches the browser's real Origin header and just looks like CORS is broken.
+FRONTEND_ORIGINS = [
+    origin.strip() for origin in os.environ.get("FRONTEND_ORIGINS", "http://localhost:5173").split(",") if origin.strip()
+]
 
 
 def _bool_env(name: str, default: bool) -> bool:
