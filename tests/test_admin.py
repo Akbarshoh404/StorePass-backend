@@ -110,6 +110,38 @@ def test_admin_delete_review(client, admin, shop):
     assert resp.json() == []
 
 
+def test_admin_can_edit_customer_name_and_contact(client, admin):
+    _login_admin(client, admin)
+    client.post("/auth/logout")
+    customer = register_customer(client)
+    client.post("/auth/logout")
+
+    _login_admin(client, admin)
+    resp = client.patch(
+        f"/admin/customers/{customer['id']}",
+        data={"name": "Renamed Customer", "contact": "renamed@test.com"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["name"] == "Renamed Customer"
+    assert resp.json()["contact"] == "renamed@test.com"
+    client.post("/auth/logout")
+
+    # signs in with the new contact now, not the old one
+    resp = client.post("/auth/login", data={"contact": "renamed@test.com", "password": "customer-password"})
+    assert resp.status_code == 200
+
+
+def test_admin_cannot_edit_customer_to_a_taken_contact(client, admin, shop):
+    _login_admin(client, admin)
+    client.post("/auth/logout")
+    customer = register_customer(client)
+    client.post("/auth/logout")
+
+    _login_admin(client, admin)
+    resp = client.patch(f"/admin/customers/{customer['id']}", data={"contact": shop.contact})
+    assert resp.status_code == 400
+
+
 def test_admin_suspend_and_reactivate_customer(client, admin):
     _login_admin(client, admin)
     client.post("/auth/logout")

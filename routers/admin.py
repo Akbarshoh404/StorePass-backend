@@ -235,6 +235,52 @@ def list_customers(
     ]
 
 
+@router.patch("/customers/{customer_id}")
+def update_customer(
+    customer_id: int,
+    name: Optional[str] = Form(None),
+    contact: Optional[str] = Form(None),
+    _admin: models.User = Depends(_require_admin),
+    db: Session = Depends(get_db),
+):
+    customer = (
+        db.query(models.User)
+        .filter(models.User.id == customer_id, models.User.role == models.UserRole.customer)
+        .first()
+    )
+    if not customer:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+    if name is not None:
+        name = name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Name cannot be empty")
+        customer.name = name
+    if contact is not None:
+        contact = contact.strip()
+        if not contact:
+            raise HTTPException(status_code=400, detail="Contact cannot be empty")
+        taken_by_user = (
+            db.query(models.User)
+            .filter(models.User.contact == contact, models.User.id != customer_id)
+            .first()
+        )
+        taken_by_shop = db.query(models.Shop).filter(models.Shop.contact == contact).first()
+        if taken_by_user or taken_by_shop:
+            raise HTTPException(status_code=400, detail="Another account already uses that contact")
+        customer.contact = contact
+
+    db.commit()
+    db.refresh(customer)
+    return {
+        "id": customer.id,
+        "name": customer.name,
+        "contact": customer.contact,
+        "is_active": customer.is_active,
+        "created_at": customer.created_at.isoformat(),
+    }
+
+
 @router.post("/customers/{customer_id}/suspend")
 def suspend_customer(
     customer_id: int,
