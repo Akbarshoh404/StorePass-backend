@@ -12,6 +12,7 @@ def principal_out(principal) -> dict:
             "role": "shop",
             "category": principal.category,
             "description": principal.description,
+            "logo_url": principal.logo_url,
             "cashback_rate": principal.cashback_rate,
             "is_active": principal.is_active,
         }
@@ -29,6 +30,7 @@ def shop_out(shop: models.Shop, wallet_balance: float | None = None) -> dict:
         "name": shop.name,
         "category": shop.category,
         "description": shop.description,
+        "logo_url": shop.logo_url,
         "cashback_rate": shop.cashback_rate,
         "is_active": shop.is_active,
     }

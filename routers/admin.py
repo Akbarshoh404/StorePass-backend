@@ -25,6 +25,7 @@ def create_shop(
     contact: str = Form(...),
     password: str = Form(...),
     description: str = Form(""),
+    logo_url: Optional[str] = Form(None),
     cashback_rate: float = Form(DEFAULT_CASHBACK_RATE),
     _admin: models.User = Depends(_require_admin),
     db: Session = Depends(get_db),
@@ -42,6 +43,7 @@ def create_shop(
         contact=contact,
         hashed_password=hash_password(password),
         description=description,
+        logo_url=logo_url,
         cashback_rate=cashback_rate,
     )
     db.add(shop)
@@ -56,6 +58,7 @@ def update_shop(
     name: Optional[str] = Form(None),
     category: Optional[str] = Form(None),
     description: Optional[str] = Form(None),
+    logo_url: Optional[str] = Form(None),
     cashback_rate: Optional[float] = Form(None),
     is_active: Optional[bool] = Form(None),
     _admin: models.User = Depends(_require_admin),
@@ -71,6 +74,8 @@ def update_shop(
         shop.category = category
     if description is not None:
         shop.description = description
+    if logo_url is not None:
+        shop.logo_url = logo_url
     if cashback_rate is not None:
         if cashback_rate < 0 or cashback_rate > 1:
             raise HTTPException(status_code=400, detail="Cashback rate must be between 0 and 1")
@@ -97,6 +102,7 @@ def _shop_admin_out(db: Session, shop: models.Shop) -> dict:
         "name": shop.name,
         "category": shop.category,
         "description": shop.description,
+        "logo_url": shop.logo_url,
         "contact": shop.contact,
         "cashback_rate": shop.cashback_rate,
         "is_active": shop.is_active,
@@ -146,6 +152,7 @@ def list_shops(
             "name": shop.name,
             "category": shop.category,
             "description": shop.description,
+            "logo_url": shop.logo_url,
             "contact": shop.contact,
             "cashback_rate": shop.cashback_rate,
             "is_active": shop.is_active,
