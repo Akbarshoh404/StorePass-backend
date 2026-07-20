@@ -22,14 +22,25 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
 
-# Demo-only: cookie sessions instead of JWT — fine for a local demo where backend
-# and frontend run on localhost. SESSION_SECRET must be set via env var outside
-# DEBUG mode (see config.py); cookies get the Secure flag once SECURE_COOKIES is on.
+# Demo-only: cookie sessions instead of JWT. SESSION_SECRET must be set via
+# env var outside DEBUG mode (see config.py); cookies get the Secure flag
+# once SECURE_COOKIES is on.
+#
+# same_site: the frontend and backend live on different domains in
+# production (not just different ports/subdomains — different registrable
+# domains), which makes every API call cross-site, not just cross-origin.
+# SameSite=Lax cookies are withheld on cross-site fetch()/XHR (only sent on
+# top-level navigation), so the session cookie would set fine on login but
+# never actually be sent back on the next request — looks exactly like "not
+# authenticated" right after a successful login. SameSite=None is required
+# for a cross-site cookie to work at all, and browsers only honor
+# SameSite=None when the cookie is also Secure — which SECURE_COOKIES
+# already guarantees whenever this matters (DEBUG=false, i.e. HTTPS).
 app.add_middleware(
     SessionMiddleware,
     secret_key=SESSION_SECRET,
     https_only=SECURE_COOKIES,
-    same_site="lax",
+    same_site="none" if SECURE_COOKIES else "lax",
 )
 
 app.add_middleware(
